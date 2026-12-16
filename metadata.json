@@ -1,0 +1,6 @@
+{
+  "name": "Buku Tamu Puskesmas Kebonagung",
+  "description": "Sistem Buku Tamu Digital dan Pencatatan Kunjungan UPTD Puskesmas Kebonagung, Kabupaten Pacitan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

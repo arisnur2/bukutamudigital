@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "Visit": {
+      "title": "Visit",
+      "description": "Catatan kunjungan tamu pada Buku Tamu Puskesmas Kebonagung Pacitan.",
+      "type": "object",
+      "properties": {
+        "kodeKunjungan": {
+          "type": "string",
+          "description": "Kode unik kunjungan tamu (misal PKM-20261208-1042).",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "namaLengkap": {
+          "type": "string",
+          "description": "Nama lengkap tamu atau pengunjung.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "asalInstansi": {
+          "type": "string",
+          "description": "Asal instansi, dinas, desa, atau keterangan domisili umum.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "kategoriTamu": {
+          "type": "string",
+          "description": "Kategori tamu yang berkunjung.",
+          "enum": [
+            "Masyarakat / Umum",
+            "Dinas / Instansi Pemerintah",
+            "Kader Kesehatan",
+            "Mitra / Rekanan",
+            "Media / Lainnya"
+          ]
+        },
+        "unitTujuan": {
+          "type": "string",
+          "description": "Unit layanan atau ruangan tujuan di Puskesmas Kebonagung.",
+          "enum": [
+            "Kepala Puskesmas",
+            "Tata Usaha & Kepegawaian",
+            "Loket Pendaftaran & Rekam Medis",
+            "Poli Umum & Tindakan",
+            "Poli KIA / KB",
+            "Poli Gigi & Mulut",
+            "Farmasi & Gudang Obat",
+            "Laboratorium",
+            "Promkes & Kesling",
+            "Aula / Rapat"
+          ]
+        },
+        "keperluan": {
+          "type": "string",
+          "description": "Keperluan atau maksud kunjungan tamu.",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "orangDituju": {
+          "type": "string",
+          "description": "Nama petugas atau pejabat yang ingin ditemui (opsional).",
+          "maxLength": 100
+        },
+        "jumlahTamu": {
+          "type": "integer",
+          "description": "Jumlah tamu dalam rombongan kunjungan (1-50)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status kunjungan saat ini.",
+          "enum": ["berkunjung", "selesai"]
+        },
+        "catatanPetugas": {
+          "type": "string",
+          "description": "Catatan tindak lanjut dari petugas resepsionis atau TU.",
+          "maxLength": 300
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID pengguna terautentikasi yang mencatat kunjungan.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu kedatangan tamu (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        },
+        "checkedOutAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu selesai berkunjung / check-out (server timestamp)."
+        },
+        "hasPrivateContact": {
+          "type": "boolean",
+          "description": "Penanda keberadaan dokumen kontak privat."
+        }
+      },
+      "required": [
+        "kodeKunjungan",
+        "namaLengkap",
+        "asalInstansi",
+        "kategoriTamu",
+        "unitTujuan",
+        "keperluan",
+        "jumlahTamu",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt",
+        "hasPrivateContact"
+      ]
+    },
+    "VisitPrivateContact": {
+      "title": "VisitPrivateContact",
+      "description": "Data kontak sensitif (PII) tamu yang diisolasi dari daftar publik.",
+      "type": "object",
+      "properties": {
+        "noTelepon": {
+          "type": "string",
+          "description": "Nomor telepon atau WhatsApp tamu.",
+          "maxLength": 25
+        },
+        "alamatLengkap": {
+          "type": "string",
+          "description": "Alamat rumah atau kantor lengkap tamu.",
+          "maxLength": 250
+        },
+        "identitas": {
+          "type": "string",
+          "description": "Jenis atau referensi identitas singkat tamu (opsional).",
+          "maxLength": 40
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID pembuat data.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "noTelepon",
+        "alamatLengkap",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Survey": {
+      "title": "Survey",
+      "description": "Penilaian kepuasan layanan resepsionis oleh tamu.",
+      "type": "object",
+      "properties": {
+        "visitId": {
+          "type": "string",
+          "description": "ID dokumen kunjungan terkait.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Nilai kepuasan pelayanan (1 sampai 5)."
+        },
+        "komentar": {
+          "type": "string",
+          "description": "Saran atau kesan pelayanan.",
+          "maxLength": 300
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["visitId", "rating", "komentar", "createdByUid", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Petugas resepsionis dan Tata Usaha Puskesmas Kebonagung yang berhak mengakses log buku tamu.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "jabatan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nama", "email", "jabatan", "aktif", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administrator utama sistem Buku Tamu Puskesmas Kebonagung.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "nama", "createdByUid", "createdAt"]
+    },
+    "InstitutionProfile": {
+      "title": "InstitutionProfile",
+      "description": "Profil dan informasi kelembagaan UPTD Puskesmas Kebonagung Pacitan.",
+      "type": "object",
+      "properties": {
+        "namaInstansi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subjudul": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "alamat": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 250
+        },
+        "jamLayanan": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 250
+        },
+        "layananDarurat": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "telepon": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "namaInstansi",
+        "subjudul",
+        "alamat",
+        "jamLayanan",
+        "layananDarurat",
+        "telepon",
+        "email",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/Visit" },
+      "description": "Koleksi utama catatan kunjungan tamu Puskesmas Kebonagung Pacitan."
+    },
+    "/visits/{visitId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/VisitPrivateContact" },
+      "description": "Subkoleksi terisolasi untuk nomor telepon, alamat lengkap, dan identitas tamu."
+    },
+    "/surveys/{surveyId}": {
+      "schema": { "$ref": "#/entities/Survey" },
+      "description": "Koleksi survei kepuasan layanan tamu."
+    },
+    "/staff/{staffUid}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Daftar petugas resepsionis dan TU terverifikasi."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Daftar administrator sistem buku tamu."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/InstitutionProfile" },
+      "description": "Pengaturan profil informasi kelembagaan Puskesmas."
+    }
+  }
+}

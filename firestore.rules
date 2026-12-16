@@ -1,0 +1,343 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCreator(uidField) {
+      return (request.auth == null && uidField == 'public_kiosk') ||
+        (isVerifiedUser() && uidField == request.auth.uid);
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'arisnurhidayanto@gmail.com' ||
+        request.auth.token.email == 'kebonagung.tu@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.aktif == true;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidVisit(data) {
+      return data.keys().hasAll([
+        'kodeKunjungan', 'namaLengkap', 'asalInstansi', 'kategoriTamu',
+        'unitTujuan', 'keperluan', 'jumlahTamu', 'status',
+        'createdByUid', 'createdAt', 'updatedAt', 'hasPrivateContact'
+      ]) &&
+      data.keys().hasOnly([
+        'kodeKunjungan', 'namaLengkap', 'asalInstansi', 'kategoriTamu',
+        'unitTujuan', 'keperluan', 'orangDituju', 'jumlahTamu', 'status',
+        'catatanPetugas', 'createdByUid', 'createdAt', 'updatedAt',
+        'checkedOutAt', 'hasPrivateContact'
+      ]) &&
+      data.kodeKunjungan is string && data.kodeKunjungan.size() >= 5 && data.kodeKunjungan.size() <= 32 && data.kodeKunjungan.matches('^[A-Z0-9\\-]+$') &&
+      data.namaLengkap is string && data.namaLengkap.size() >= 2 && data.namaLengkap.size() <= 100 &&
+      data.asalInstansi is string && data.asalInstansi.size() >= 2 && data.asalInstansi.size() <= 120 &&
+      data.kategoriTamu in ['Masyarakat / Umum', 'Dinas / Instansi Pemerintah', 'Kader Kesehatan', 'Mitra / Rekanan', 'Media / Lainnya'] &&
+      data.unitTujuan in ['Kepala Puskesmas', 'Tata Usaha & Kepegawaian', 'Loket Pendaftaran & Rekam Medis', 'Poli Umum & Tindakan', 'Poli KIA / KB', 'Poli Gigi & Mulut', 'Farmasi & Gudang Obat', 'Laboratorium', 'Promkes & Kesling', 'Aula / Rapat'] &&
+      data.keperluan is string && data.keperluan.size() >= 3 && data.keperluan.size() <= 300 &&
+      (!('orangDituju' in data) || (data.orangDituju is string && data.orangDituju.size() <= 100)) &&
+      data.jumlahTamu is int && data.jumlahTamu >= 1 && data.jumlahTamu <= 50 &&
+      data.status in ['berkunjung', 'selesai'] &&
+      (!('catatanPetugas' in data) || (data.catatanPetugas is string && data.catatanPetugas.size() <= 300)) &&
+      data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (!('checkedOutAt' in data) || data.checkedOutAt is timestamp) &&
+      data.hasPrivateContact is bool;
+    }
+
+    function isValidPrivateContact(data) {
+      return data.keys().hasAll([
+        'noTelepon', 'alamatLengkap', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'noTelepon', 'alamatLengkap', 'identitas', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.noTelepon is string && data.noTelepon.size() <= 25 &&
+      data.alamatLengkap is string && data.alamatLengkap.size() <= 250 &&
+      (!('identitas' in data) || (data.identitas is string && data.identitas.size() <= 40)) &&
+      data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSurvey(data) {
+      return data.keys().hasAll(['visitId', 'rating', 'komentar', 'createdByUid', 'createdAt']) &&
+      data.keys().hasOnly(['visitId', 'rating', 'komentar', 'createdByUid', 'createdAt']) &&
+      isValidId(data.visitId) &&
+      data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+      data.komentar is string && data.komentar.size() <= 300 &&
+      data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['nama', 'email', 'jabatan', 'aktif', 'createdByUid', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['nama', 'email', 'jabatan', 'aktif', 'createdByUid', 'createdAt', 'updatedAt']) &&
+      data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100 &&
+      data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+      data.jabatan is string && data.jabatan.size() >= 2 && data.jabatan.size() <= 100 &&
+      data.aktif is bool &&
+      data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['email', 'nama', 'createdByUid', 'createdAt']) &&
+      data.keys().hasOnly(['email', 'nama', 'createdByUid', 'createdAt']) &&
+      data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+      data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100 &&
+      data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidInstitution(data) {
+      return data.keys().hasAll([
+        'namaInstansi', 'subjudul', 'alamat', 'jamLayanan',
+        'layananDarurat', 'telepon', 'email', 'updatedByUid', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'namaInstansi', 'subjudul', 'alamat', 'jamLayanan',
+        'layananDarurat', 'telepon', 'email', 'updatedByUid', 'updatedAt'
+      ]) &&
+      data.namaInstansi is string && data.namaInstansi.size() >= 2 && data.namaInstansi.size() <= 120 &&
+      data.subjudul is string && data.subjudul.size() >= 2 && data.subjudul.size() <= 120 &&
+      data.alamat is string && data.alamat.size() >= 5 && data.alamat.size() <= 250 &&
+      data.jamLayanan is string && data.jamLayanan.size() >= 5 && data.jamLayanan.size() <= 250 &&
+      data.layananDarurat is string && data.layananDarurat.size() <= 250 &&
+      data.telepon is string && data.telepon.size() <= 40 &&
+      data.email is string && data.email.size() <= 120 &&
+      data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+      data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Visits (Public Kiosk Create Allowed; Read/Manage Strictly Role-Gated)
+    match /visits/{visitId} {
+      allow get: if isVerifiedUser() && isValidId(visitId) && (
+        existing().createdByUid == request.auth.uid || isAdmin() || isStaff()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.createdByUid == request.auth.uid || isAdmin() || isStaff()
+      );
+
+      allow create: if isValidId(visitId) &&
+        isValidVisit(incoming()) &&
+        isValidCreator(incoming().createdByUid) &&
+        incoming().status == 'berkunjung' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        !('checkedOutAt' in incoming()) &&
+        !('catatanPetugas' in incoming());
+
+      allow update: if isVerifiedUser() &&
+        isValidId(visitId) &&
+        isValidVisit(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isStaff() &&
+            existing().status == 'berkunjung' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'catatanPetugas', 'checkedOutAt', 'updatedAt']) &&
+            (
+              (incoming().status == 'berkunjung' && !('checkedOutAt' in incoming())) ||
+              (incoming().status == 'selesai' && 'checkedOutAt' in incoming() && incoming().checkedOutAt == request.time)
+            )
+          ) ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            existing().status == 'berkunjung' &&
+            incoming().status == 'selesai' &&
+            'checkedOutAt' in incoming() &&
+            incoming().checkedOutAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkedOutAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(visitId) && isAdmin();
+
+      // 2. Private Contact Subcollection (PII Isolation + Atomic Parent Sync)
+      match /private/{docId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(visitId) &&
+          docId == 'contact' &&
+          exists(/databases/$(database)/documents/visits/$(visitId)) &&
+          (
+            get(/databases/$(database)/documents/visits/$(visitId)).data.createdByUid == request.auth.uid ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow list: if false;
+
+        allow create: if isValidId(visitId) &&
+          docId == 'contact' &&
+          isValidPrivateContact(incoming()) &&
+          isValidCreator(incoming().createdByUid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/visits/$(visitId)) &&
+          getAfter(/databases/$(database)/documents/visits/$(visitId)).data.createdByUid == incoming().createdByUid;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(visitId) &&
+          docId == 'contact' &&
+          isValidPrivateContact(incoming()) &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/visits/$(visitId)) &&
+          (
+            isAdmin() ||
+            (
+              existing().createdByUid == request.auth.uid &&
+              get(/databases/$(database)/documents/visits/$(visitId)).data.status == 'berkunjung' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['noTelepon', 'alamatLengkap', 'identitas', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(visitId) && docId == 'contact' && isAdmin();
+      }
+    }
+
+    // 3. Visitor Satisfaction Surveys (1 deterministic survey per visitId)
+    match /surveys/{surveyId} {
+      allow get: if isVerifiedUser() && isValidId(surveyId) && (
+        existing().createdByUid == request.auth.uid || isAdmin() || isStaff()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.createdByUid == request.auth.uid || isAdmin() || isStaff()
+      );
+
+      allow create: if isValidId(surveyId) &&
+        isValidSurvey(incoming()) &&
+        surveyId == 'srv_' + incoming().visitId &&
+        isValidCreator(incoming().createdByUid) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/visits/$(incoming().visitId)) &&
+        get(/databases/$(database)/documents/visits/$(incoming().visitId)).data.createdByUid == incoming().createdByUid;
+
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(surveyId) && isAdmin();
+    }
+
+    // 4. Staff / Petugas Registry
+    match /staff/{staffUid} {
+      allow get: if isVerifiedUser() && isValidId(staffUid) && (
+        staffUid == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(staffUid) &&
+        isValidStaff(incoming()) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(staffUid) &&
+        isValidStaff(incoming()) &&
+        isAdmin() &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'email', 'jabatan', 'aktif', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(staffUid) && isAdmin();
+    }
+
+    // 5. Admin Registry
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && (
+        adminUid == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isValidAdmin(incoming()) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(adminUid) &&
+        isAdmin() &&
+        adminUid != request.auth.uid;
+    }
+
+    // 6. Institutional Profile Settings (Public Get; Admin-Only Write)
+    match /settings/{docId} {
+      allow get: if isValidId(docId) && docId == 'institution';
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(docId) &&
+        docId == 'institution' &&
+        isAdmin() &&
+        isValidInstitution(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(docId) &&
+        docId == 'institution' &&
+        isAdmin() &&
+        isValidInstitution(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}
