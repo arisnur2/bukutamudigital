@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Building2, RotateCcw, Save } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { updateInstitution } from '../api';
 import {
   DEFAULT_INSTITUTION_PROFILE,
   type InstitutionProfile,
@@ -11,13 +9,13 @@ import {
 import { formatTanggalWIB } from '../utils/formatters';
 
 interface InstitutionEditorProps {
-  user: User;
   institution: InstitutionProfile;
+  onInstitutionUpdated: (updated: InstitutionProfile) => void;
 }
 
 export const InstitutionEditor: React.FC<InstitutionEditorProps> = ({
-  user,
   institution,
+  onInstitutionUpdated,
 }) => {
   const [namaInstansi, setNamaInstansi] = useState(institution.namaInstansi);
   const [subjudul, setSubjudul] = useState(institution.subjudul);
@@ -81,9 +79,8 @@ export const InstitutionEditor: React.FC<InstitutionEditorProps> = ({
     }
 
     setSaving(true);
-    const path = 'settings/institution';
     try {
-      await setDoc(doc(db, 'settings', 'institution'), {
+      const updated = await updateInstitution({
         namaInstansi: cleanNama,
         subjudul: cleanSubjudul,
         alamat: cleanAlamat,
@@ -91,22 +88,20 @@ export const InstitutionEditor: React.FC<InstitutionEditorProps> = ({
         layananDarurat: cleanDarurat,
         telepon: cleanTelp,
         email: cleanEmail,
-        updatedByUid: user.uid,
-        updatedAt: serverTimestamp(),
       });
+      onInstitutionUpdated(updated);
       setFeedback({
         type: 'ok',
-        text: 'Informasi kelembagaan berhasil disimpan dan langsung diperbarui pada halaman tamu.',
+        text: 'Informasi kelembagaan berhasil disimpan ke D1 dan langsung diperbarui pada halaman tamu.',
       });
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      } catch {
-        setFeedback({
-          type: 'err',
-          text: 'Gagal menyimpan informasi kelembagaan. Pastikan Anda masuk sebagai admin terverifikasi.',
-        });
-      }
+      setFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan informasi kelembagaan. Pastikan Anda masuk sebagai admin.',
+      });
     } finally {
       setSaving(false);
     }

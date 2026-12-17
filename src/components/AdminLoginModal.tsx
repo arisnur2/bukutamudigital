@@ -1,86 +1,80 @@
-import React, { useState } from 'react';
-import { Lock, LogIn, Mail, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { KeyRound, Lock, LogIn, Mail, User as UserIcon, X } from 'lucide-react';
 import {
-  registerEmailAccount,
-  signInWithEmail,
-  signInWithGoogle,
-} from '../firebase';
+  claimInitialAdmin,
+  fetchAuthStatus,
+  loginAccount,
+  type AuthBootstrapStatus,
+} from '../api';
+import { VALIDATION_LIMITS, type AppUser } from '../types';
 
 interface AdminLoginModalProps {
   open: boolean;
   onClose: () => void;
+  onAuthenticated: (user: AppUser) => void;
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   open,
   onClose,
+  onAuthenticated,
 }) => {
-  const [email, setEmail] = useState('');
+  const [status, setStatus] = useState<AuthBootstrapStatus | null>(null);
+  const [isClaimMode, setIsClaimMode] = useState(false);
+
+  const [email, setEmail] = useState('kebonagung.tu@gmail.com');
+  const [nama, setNama] = useState('Admin Tata Usaha');
   const [password, setPassword] = useState('');
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setErrorMsg(null);
+    fetchAuthStatus()
+      .then((res) => {
+        if (!active) return;
+        setStatus(res);
+        setIsClaimMode(!res.hasAdmin && !res.hasPasscodeGate);
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatus(null);
+        setIsClaimMode(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   if (!open) return null;
 
-  const mapAuthError = (err: unknown): string => {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/operation-not-allowed') {
-      return 'Metode masuk Email/Password belum diaktifkan di Firebase Console (Authentication → Sign-in method → Email/Password). Silakan aktifkan terlebih dahulu atau gunakan tombol Masuk dengan Google di bawah.';
-    }
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Email atau kata sandi tidak sesuai, atau akun belum dibuat di Firebase Authentication.';
-    }
-    if (code === 'auth/email-already-in-use') {
-      return 'Email tersebut sudah terdaftar. Silakan langsung masuk dengan kata sandi Anda.';
-    }
-    if (code === 'auth/weak-password') {
-      return 'Kata sandi minimal 6 karakter.';
-    }
-    if (code === 'auth/invalid-email') {
-      return 'Format alamat email tidak valid.';
-    }
-    return err instanceof Error ? err.message : 'Gagal melakukan autentikasi.';
-  };
-
-  const handleEmailSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setInfoMsg(null);
 
     if (!email.trim() || !password) {
       setErrorMsg('Masukkan Email (User ID) dan Password Anda.');
       return;
     }
 
-    setBusy(true);
-    try {
-      if (isRegisterMode) {
-        await registerEmailAccount(email, password);
-        setInfoMsg(
-          'Akun dibuat dan email verifikasi telah dikirim. Silakan cek kotak masuk email Anda untuk memverifikasi akun sebelum mengakses data admin.'
-        );
-      } else {
-        await signInWithEmail(email, password);
-        onClose();
-      }
-    } catch (err) {
-      setErrorMsg(mapAuthError(err));
-    } finally {
-      setBusy(false);
+    if (isClaimMode && password.length < VALIDATION_LIMITS.passwordMin) {
+      setErrorMsg(`Password admin minimal ${VALIDATION_LIMITS.passwordMin} karakter.`);
+      return;
     }
-  };
 
-  const handleGoogleLogin = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
     setBusy(true);
     try {
-      await signInWithGoogle();
+      const res = isClaimMode
+        ? await claimInitialAdmin({ email: email.trim(), password, nama: nama.trim() })
+        : await loginAccount({ email: email.trim(), password });
+
+      setPassword('');
+      onAuthenticated(res.user);
       onClose();
     } catch (err) {
-      setErrorMsg(mapAuthError(err));
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal melakukan autentikasi.');
     } finally {
       setBusy(false);
     }
@@ -97,10 +91,12 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EBF0EC]">
           <div>
             <h2 id="admin-login-title" className="text-xl font-semibold text-[#14201B]">
-              {isRegisterMode ? 'Aktivasi Akun Admin' : 'Masuk Admin & Petugas'}
+              {isClaimMode ? 'Aktivasi Awal Akun Admin' : 'Masuk Admin & Petugas'}
             </h2>
             <p className="text-xs text-[#61736B] mt-1">
-              Khusus pengelola Buku Tamu UPTD Puskesmas Kebonagung Pacitan.
+              {isClaimMode
+                ? 'Database D1 belum memiliki akun admin aktif. Tetapkan kata sandi awal untuk akun admin terdaftar.'
+                : 'Khusus pengelola Buku Tamu UPTD Puskesmas Kebonagung Pacitan.'}
             </p>
           </div>
           <button
@@ -122,13 +118,31 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           </div>
         )}
 
-        {infoMsg && (
-          <div className="mt-4 p-3 rounded-lg bg-[#EAF4EF] border border-[#BBD8C9] text-xs text-[#0D5C43] leading-relaxed">
-            {infoMsg}
-          </div>
-        )}
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {isClaimMode && (
+            <div>
+              <label
+                htmlFor="adminNama"
+                className="block text-xs font-medium text-[#14201B] mb-1.5"
+              >
+                Nama Pengelola
+              </label>
+              <div className="relative">
+                <UserIcon className="w-4 h-4 text-[#61736B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="adminNama"
+                  type="text"
+                  required
+                  maxLength={VALIDATION_LIMITS.staffNama.max}
+                  value={nama}
+                  onChange={(e) => setNama(e.target.value)}
+                  placeholder="Admin Tata Usaha"
+                  className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] placeholder:text-[#86968E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
+                />
+              </div>
+            </div>
+          )}
 
-        <form onSubmit={handleEmailSubmit} className="mt-5 space-y-4">
           <div>
             <label
               htmlFor="adminEmail"
@@ -149,6 +163,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] placeholder:text-[#86968E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
               />
             </div>
+            {isClaimMode && status?.allowedAdminEmails && (
+              <p className="mt-1 text-[11px] text-[#61736B]">
+                Email diizinkan: {status.allowedAdminEmails.join(' · ')}
+              </p>
+            )}
           </div>
 
           <div>
@@ -156,7 +175,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               htmlFor="adminPassword"
               className="block text-xs font-medium text-[#14201B] mb-1.5"
             >
-              Password
+              {isClaimMode ? 'Buat Password Admin (Min. 8 karakter)' : 'Password'}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-[#61736B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -164,10 +183,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 id="adminPassword"
                 type="password"
                 required
-                autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
+                minLength={isClaimMode ? VALIDATION_LIMITS.passwordMin : 1}
+                autoComplete={isClaimMode ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan kata sandi"
+                placeholder={isClaimMode ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
                 className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] placeholder:text-[#86968E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
               />
             </div>
@@ -178,43 +198,33 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             disabled={busy}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] disabled:opacity-50 transition-colors"
           >
-            <LogIn className="w-4 h-4" />
+            {isClaimMode ? <KeyRound className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
             <span>
               {busy
                 ? 'Memproses...'
-                : isRegisterMode
-                  ? 'Daftarkan Akun Email'
+                : isClaimMode
+                  ? 'Aktifkan Admin & Masuk'
                   : 'Masuk'}
             </span>
           </button>
 
-          <div className="text-center">
-            <button
-              type="button"
-              onClick={() => {
-                setIsRegisterMode((prev) => !prev);
-                setErrorMsg(null);
-                setInfoMsg(null);
-              }}
-              className="text-xs text-[#0D5C43] hover:underline underline-offset-4"
-            >
-              {isRegisterMode
-                ? 'Sudah punya akun terdaftar? Masuk di sini'
-                : 'Pertama kali memakai Email/Password? Aktivasi akun di sini'}
-            </button>
-          </div>
+          {status && !status.hasAdmin && !status.hasPasscodeGate && (
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsClaimMode((prev) => !prev);
+                  setErrorMsg(null);
+                }}
+                className="text-xs text-[#0D5C43] hover:underline underline-offset-4"
+              >
+                {isClaimMode
+                  ? 'Sudah punya akun terdaftar? Masuk di sini'
+                  : 'Belum aktivasi admin awal di D1? Aktifkan di sini'}
+              </button>
+            </div>
+          )}
         </form>
-
-        <div className="mt-5 pt-5 border-t border-[#EBF0EC]">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleGoogleLogin}
-            className="w-full px-4 py-2.5 text-xs font-medium text-[#14201B] bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg hover:bg-[#EEF3F0] disabled:opacity-50 transition-colors"
-          >
-            Masuk Cepat dengan Akun Google
-          </button>
-        </div>
       </div>
     </div>
   );

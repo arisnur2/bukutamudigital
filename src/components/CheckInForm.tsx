@@ -1,6 +1,4 @@
 import React, { useState } from 'react';
-import type { User } from 'firebase/auth';
-import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Building2,
@@ -18,15 +16,15 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { submitGuestVisit, submitSurvey } from '../api';
 import {
+  type AppUser,
   KATEGORI_TAMU_LIST,
   type KategoriTamu,
   UNIT_TUJUAN_LIST,
   type UnitTujuan,
   VALIDATION_LIMITS,
 } from '../types';
-import { generateKodeKunjungan, generateVisitId } from '../utils/formatters';
 
 export interface SessionVisitReceipt {
   id: string;
@@ -39,16 +37,15 @@ export interface SessionVisitReceipt {
   orangDituju?: string;
   jumlahTamu: number;
   createdAtIso: string;
-  creatorUid: string;
+  creatorId: string;
 }
 
 interface CheckInFormProps {
-  user: User | null;
+  user: AppUser | null;
   onSuccessVisit?: (receipt: SessionVisitReceipt) => void;
 }
 
 export const CheckInForm: React.FC<CheckInFormProps> = ({
-  user,
   onSuccessVisit,
 }) => {
   const [namaLengkap, setNamaLengkap] = useState('');
@@ -120,76 +117,43 @@ export const CheckInForm: React.FC<CheckInFormProps> = ({
       return;
     }
 
-    const creatorUid = user && user.emailVerified ? user.uid : 'public_kiosk';
-    const visitId = generateVisitId();
-    const kodeKunjungan = generateKodeKunjungan();
-
     setSubmitting(true);
     try {
-      const batch = writeBatch(db);
-      const visitRef = doc(db, 'visits', visitId);
-      const privateRef = doc(db, 'visits', visitId, 'private', 'contact');
-
-      const visitPayload: Record<string, unknown> = {
-        kodeKunjungan,
+      const saved = await submitGuestVisit({
         namaLengkap: cleanNama,
         asalInstansi: cleanInstansi,
         kategoriTamu,
         unitTujuan,
         keperluan: cleanKeperluan,
+        orangDituju: cleanOrang,
         jumlahTamu: count,
-        status: 'berkunjung',
-        createdByUid: creatorUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        hasPrivateContact: true,
-      };
-
-      if (cleanOrang.length > 0) {
-        visitPayload.orangDituju = cleanOrang;
-      }
-
-      const privatePayload: Record<string, unknown> = {
         noTelepon: cleanTelp,
         alamatLengkap: cleanAlamat,
-        createdByUid: creatorUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      if (cleanIdentitas.length > 0) {
-        privatePayload.identitas = cleanIdentitas;
-      }
-
-      batch.set(visitRef, visitPayload);
-      batch.set(privateRef, privatePayload);
-
-      await batch.commit();
+        identitas: cleanIdentitas,
+      });
 
       const newReceipt: SessionVisitReceipt = {
-        id: visitId,
-        kodeKunjungan,
-        namaLengkap: cleanNama,
-        asalInstansi: cleanInstansi,
-        kategoriTamu,
-        unitTujuan,
-        keperluan: cleanKeperluan,
-        orangDituju: cleanOrang || undefined,
-        jumlahTamu: count,
-        createdAtIso: new Date().toISOString(),
-        creatorUid,
+        id: saved.id,
+        kodeKunjungan: saved.kodeKunjungan,
+        namaLengkap: saved.namaLengkap,
+        asalInstansi: saved.asalInstansi,
+        kategoriTamu: saved.kategoriTamu,
+        unitTujuan: saved.unitTujuan,
+        keperluan: saved.keperluan,
+        orangDituju: saved.orangDituju,
+        jumlahTamu: saved.jumlahTamu,
+        createdAtIso: saved.createdAt || new Date().toISOString(),
+        creatorId: saved.createdById,
       };
 
       setReceipt(newReceipt);
       onSuccessVisit?.(newReceipt);
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, `visits/${visitId}`);
-      } catch {
-        setErrorMsg(
-          'Gagal menyimpan catatan kunjungan ke server. Periksa kembali isian Anda dan koneksi internet.'
-        );
-      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan catatan kunjungan ke server. Periksa kembali isian Anda.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -199,22 +163,16 @@ export const CheckInForm: React.FC<CheckInFormProps> = ({
     e.preventDefault();
     if (!receipt || surveySent) return;
     setSendingSurvey(true);
-    const surveyId = `srv_${receipt.id}`;
+    setErrorMsg(null);
     try {
-      await setDoc(doc(db, 'surveys', surveyId), {
+      await submitSurvey({
         visitId: receipt.id,
         rating,
         komentar: komentar.trim().slice(0, VALIDATION_LIMITS.komentarSurvey.max),
-        createdByUid: receipt.creatorUid,
-        createdAt: serverTimestamp(),
       });
       setSurveySent(true);
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.CREATE, `surveys/${surveyId}`);
-      } catch {
-        setErrorMsg('Gagal mengirim penilaian layanan.');
-      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim penilaian layanan.');
     } finally {
       setSendingSurvey(false);
     }
@@ -363,7 +321,6 @@ export const CheckInForm: React.FC<CheckInFormProps> = ({
           className="bg-white border border-[#D4E1D9] rounded-2xl overflow-hidden shadow-[0_14px_34px_-16px_rgba(13,92,67,0.1)]"
           noValidate
         >
-          {/* Thin architectural emerald & gold accent line */}
           <div className="h-1.5 bg-gradient-to-r from-[#0D5C43] via-[#1B7A5A] to-[#C59B27]" />
 
           <div className="p-6 sm:p-8">

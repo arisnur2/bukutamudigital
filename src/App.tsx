@@ -1,34 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-} from 'firebase/firestore';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   Clock,
   LogIn,
   LogOut,
   Mail,
-  MailCheck,
   MapPin,
   Phone,
 } from 'lucide-react';
 import {
-  auth,
-  db,
-  handleFirestoreError,
-  isBootstrappedAdminEmail,
-  OperationType,
-  resendVerificationEmail,
-  signOutUser,
-} from './firebase';
+  fetchInstitution,
+  fetchStaffList,
+  fetchSurveys,
+  fetchVisits,
+  logoutAccount,
+} from './api';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { AnalyticsAndDirectory } from './components/AnalyticsAndDirectory';
 import { CheckInForm, type SessionVisitReceipt } from './components/CheckInForm';
@@ -37,6 +23,7 @@ import { InstitutionEditor } from './components/InstitutionEditor';
 import { StaffAdminPanel } from './components/StaffAdminPanel';
 import { VisitLogbook } from './components/VisitLogbook';
 import {
+  type AppUser,
   DEFAULT_INSTITUTION_PROFILE,
   type InstitutionProfile,
   type StaffMember,
@@ -59,7 +46,16 @@ function PuskesmasEmblem() {
       className="shrink-0"
     >
       <rect width="44" height="44" rx="12" fill="#0D5C43" />
-      <rect x="4" y="4" width="36" height="36" rx="9" stroke="#C59B27" strokeOpacity="0.45" strokeWidth="1" />
+      <rect
+        x="4"
+        y="4"
+        width="36"
+        height="36"
+        rx="9"
+        stroke="#C59B27"
+        strokeOpacity="0.45"
+        strokeWidth="1"
+      />
       <path
         d="M22 12V32M12 22H32"
         stroke="#FFFFFF"
@@ -72,11 +68,9 @@ function PuskesmasEmblem() {
 }
 
 function BukuTamuApp() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<AppUser | null>(null);
   const [role, setRole] = useState<UserRole>('guest');
   const [loginModalOpen, setLoginModalOpen] = useState(false);
-  const [verifMsg, setVerifMsg] = useState<string | null>(null);
   const [adminTab, setAdminTab] = useState<AdminTab>('logbook');
 
   const [institution, setInstitution] = useState<InstitutionProfile>(
@@ -90,214 +84,78 @@ function BukuTamuApp() {
 
   const formSectionRef = useRef<HTMLElement | null>(null);
 
-  const scrollToForm = () => {
-    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  // 0. Live Institutional Profile Subscription (public read)
+  // 0. Public Institutional Profile Load
   useEffect(() => {
-    const unsubscribe = onSnapshot(
-      doc(db, 'settings', 'institution'),
-      (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.data() as Partial<InstitutionProfile>;
-          setInstitution({
-            namaInstansi: data.namaInstansi || DEFAULT_INSTITUTION_PROFILE.namaInstansi,
-            subjudul: data.subjudul || DEFAULT_INSTITUTION_PROFILE.subjudul,
-            alamat: data.alamat || DEFAULT_INSTITUTION_PROFILE.alamat,
-            jamLayanan: data.jamLayanan || DEFAULT_INSTITUTION_PROFILE.jamLayanan,
-            layananDarurat:
-              data.layananDarurat ?? DEFAULT_INSTITUTION_PROFILE.layananDarurat,
-            telepon: data.telepon ?? DEFAULT_INSTITUTION_PROFILE.telepon,
-            email: data.email ?? DEFAULT_INSTITUTION_PROFILE.email,
-            updatedByUid: data.updatedByUid,
-            updatedAt: data.updatedAt ?? null,
-          });
-        } else {
-          setInstitution(DEFAULT_INSTITUTION_PROFILE);
+    let active = true;
+    fetchInstitution()
+      .then((profile) => {
+        if (active && profile) {
+          setInstitution(profile);
         }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'settings/institution');
-      }
-    );
-    return unsubscribe;
+      })
+      .catch(() => {
+        // Retain clean default profile if API unreachable temporarily
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // 1. Auth & Role Gate
+  const refreshAdminWorkspace = useCallback(async () => {
+    if (!user) return;
+    setVisitsLoading(true);
+    try {
+      const [visitRows, surveyRows] = await Promise.all([
+        fetchVisits(150),
+        fetchSurveys(),
+      ]);
+      setVisits(visitRows);
+      setSurveys(surveyRows);
+      if (user.role === 'admin') {
+        const staffRows = await fetchStaffList();
+        setStaffList(staffRows);
+      }
+    } catch {
+      // Errors handled gracefully by UI state
+    } finally {
+      setVisitsLoading(false);
+    }
+  }, [user]);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
-      if (!currentUser || !currentUser.emailVerified) {
-        setRole('guest');
-        setVisits([]);
-        setSurveys([]);
-        setStaffList([]);
-        setAuthReady(true);
-        return;
-      }
-
-      if (isBootstrappedAdminEmail(currentUser.email)) {
-        setRole('admin');
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', currentUser.uid));
-        if (adminSnap.exists()) {
-          setRole('admin');
-          setAuthReady(true);
-          return;
-        }
-        const staffSnap = await getDoc(doc(db, 'staff', currentUser.uid));
-        if (staffSnap.exists() && staffSnap.data()?.aktif === true) {
-          setRole('staff');
-          setAuthReady(true);
-          return;
-        }
-      } catch {
-        // Fallback safely to verified visitor role if lookup fails
-      }
-
-      setRole('visitor');
-      setAuthReady(true);
-    });
-
-    return unsubscribe;
-  }, []);
-
-  // 2. Bounded Live Visits Subscription
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || role === 'guest') {
+    if (!user) {
+      setRole('guest');
       setVisits([]);
+      setSurveys([]);
+      setStaffList([]);
       setVisitsLoading(false);
       return;
     }
 
-    setVisitsLoading(true);
-    const isPrivileged = role === 'admin' || role === 'staff';
-    const visitsQuery = isPrivileged
-      ? query(collection(db, 'visits'), orderBy('createdAt', 'desc'), limit(100))
-      : query(
-          collection(db, 'visits'),
-          where('createdByUid', '==', user.uid),
-          limit(50)
-        );
+    setRole(user.role);
+    refreshAdminWorkspace();
 
-    const unsubscribe = onSnapshot(
-      visitsQuery,
-      (snapshot) => {
-        const rows = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<VisitRecord, 'id'>),
-        }));
-        if (!isPrivileged) {
-          rows.sort((a, b) => {
-            const ta = a.createdAt?.toMillis() ?? 0;
-            const tb = b.createdAt?.toMillis() ?? 0;
-            return tb - ta;
-          });
-        }
-        setVisits(rows);
-        setVisitsLoading(false);
-      },
-      (error) => {
-        setVisitsLoading(false);
-        handleFirestoreError(error, OperationType.LIST, 'visits');
-      }
-    );
+    const intervalId = window.setInterval(() => {
+      refreshAdminWorkspace();
+    }, 30_000);
 
-    return unsubscribe;
-  }, [authReady, user, role]);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [user, refreshAdminWorkspace]);
 
-  // 3. Bounded Surveys Subscription
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || role === 'guest') {
-      setSurveys([]);
-      return;
-    }
-
-    const isPrivileged = role === 'admin' || role === 'staff';
-    const surveysQuery = isPrivileged
-      ? query(collection(db, 'surveys'), orderBy('createdAt', 'desc'), limit(50))
-      : query(
-          collection(db, 'surveys'),
-          where('createdByUid', '==', user.uid),
-          limit(25)
-        );
-
-    const unsubscribe = onSnapshot(
-      surveysQuery,
-      (snapshot) => {
-        const rows = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SurveyRecord, 'id'>),
-        }));
-        setSurveys(rows);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'surveys');
-      }
-    );
-
-    return unsubscribe;
-  }, [authReady, user, role]);
-
-  // 4. Staff List Subscription (Admin only)
-  useEffect(() => {
-    if (!authReady || !user || role !== 'admin') {
-      setStaffList([]);
-      return;
-    }
-
-    const staffQuery = query(collection(db, 'staff'), limit(50));
-    const unsubscribe = onSnapshot(
-      staffQuery,
-      (snapshot) => {
-        const rows = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<StaffMember, 'id'>),
-        }));
-        setStaffList(rows);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'staff');
-      }
-    );
-
-    return unsubscribe;
-  }, [authReady, user, role]);
-
-  const handleTopBarAuthClick = async () => {
+  const handleTopBarAuthClick = () => {
     if (user) {
-      await signOutUser();
-      setVerifMsg(null);
+      logoutAccount();
+      setUser(null);
+      setRole('guest');
       setAdminTab('logbook');
     } else {
       setLoginModalOpen(true);
     }
   };
 
-  const handleResendVerif = async () => {
-    try {
-      await resendVerificationEmail();
-      setVerifMsg('Email verifikasi telah dikirim ulang. Periksa kotak masuk atau folder spam Anda.');
-    } catch {
-      setVerifMsg('Gagal mengirim ulang email verifikasi. Coba beberapa saat lagi.');
-    }
-  };
-
-  const handleReloadUser = async () => {
-    if (auth.currentUser) {
-      await auth.currentUser.reload();
-      window.location.reload();
-    }
-  };
-
-  const isPrivilegedView = Boolean(
-    user && user.emailVerified && (role === 'admin' || role === 'staff')
-  );
+  const isPrivilegedView = Boolean(user && (role === 'admin' || role === 'staff'));
 
   const kpis = useMemo(() => {
     const today = new Date();
@@ -325,10 +183,9 @@ function BukuTamuApp() {
           'radial-gradient(ellipse 80% 45% at 50% 0%, rgba(13, 92, 67, 0.06), transparent 70%)',
       }}
     >
-      {/* Strict 3-Zone Top Bar Contract */}
+      {/* Top Bar */}
       <header className="bg-white/95 backdrop-blur-xs border-b border-[#DCE5DF] sticky top-0 z-30 no-print">
         <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
           <a
             href="#buku-tamu"
             className="font-editorial text-lg font-bold tracking-tight text-[#14201B] whitespace-nowrap shrink-0 truncate max-w-[260px]"
@@ -336,7 +193,6 @@ function BukuTamuApp() {
             {institution.namaInstansi}
           </a>
 
-          {/* Zone 2: Clean single-line text navigation links */}
           <nav
             aria-label="Navigasi utama"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4A5B53]"
@@ -398,13 +254,11 @@ function BukuTamuApp() {
             )}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <div className="shrink-0">
             <button
               type="button"
-              disabled={!authReady}
               onClick={handleTopBarAuthClick}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] transition-colors whitespace-nowrap shrink-0"
             >
               {user ? (
                 <>
@@ -423,43 +277,6 @@ function BukuTamuApp() {
       </header>
 
       <main className="flex-1">
-        {/* Email Verification Notice if signed in with unverified email */}
-        {user && !user.emailVerified && (
-          <div className="max-w-[1200px] mx-auto px-6 pt-6 no-print">
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <MailCheck className="w-5 h-5 text-amber-700 mt-0.5 shrink-0" />
-                <div className="text-xs text-amber-950">
-                  <p className="font-semibold">
-                    Verifikasi Email Diperlukan untuk Akses Admin ({user.email})
-                  </p>
-                  <p className="mt-1 text-amber-800">
-                    Klik tautan verifikasi yang dikirim ke email Anda, lalu muat ulang status akun.
-                  </p>
-                  {verifMsg && <p className="mt-1.5 font-medium text-[#0D5C43]">{verifMsg}</p>}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleResendVerif}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 rounded-lg hover:bg-amber-100 transition-colors"
-                >
-                  Kirim Ulang Email
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReloadUser}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] transition-colors"
-                >
-                  Sudah Verifikasi
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Visitor View: Refined Asymmetric 2-Column Reception Canvas (No Images) */}
         {!isPrivilegedView ? (
           <div className="max-w-[1160px] mx-auto px-6 py-10 lg:py-12">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
@@ -493,7 +310,6 @@ function BukuTamuApp() {
                     </p>
                   </div>
 
-                  {/* Clean 3-Step Guide */}
                   <ol className="mt-6 pt-5 border-t border-[#EBF0EC] space-y-3 text-xs">
                     <li className="flex items-baseline gap-3">
                       <span className="font-mono font-semibold text-[#0D5C43] tabular-nums">01.</span>
@@ -613,9 +429,8 @@ function BukuTamuApp() {
             </div>
           </div>
         ) : (
-          /* Admin / Staff Workspace (Clean Tabbed Architecture, No Images) */
+          /* Admin / Staff Workspace */
           <div className="max-w-[1200px] mx-auto px-6 py-8 space-y-8">
-            {/* Compact Header & 4-Column KPI Strip */}
             <section className="no-print">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#DCE5DF]">
                 <div className="flex items-center gap-3.5">
@@ -661,7 +476,6 @@ function BukuTamuApp() {
                 </div>
               </div>
 
-              {/* Workspace Segmented Tab Bar */}
               <div className="mt-6 flex flex-wrap items-center gap-1 p-1 bg-[#E7EFEA] rounded-xl w-fit">
                 {(
                   [
@@ -696,6 +510,7 @@ function BukuTamuApp() {
                   sessionVisits={sessionVisits}
                   institution={institution}
                   loading={visitsLoading}
+                  onRefresh={refreshAdminWorkspace}
                   onRequestScrollToForm={() => setAdminTab('form')}
                   onRequestLogin={() => setLoginModalOpen(true)}
                 />
@@ -715,7 +530,10 @@ function BukuTamuApp() {
             {adminTab === 'kelembagaan' && (
               <div className="space-y-8 no-print">
                 {user && role === 'admin' && (
-                  <InstitutionEditor user={user} institution={institution} />
+                  <InstitutionEditor
+                    institution={institution}
+                    onInstitutionUpdated={(updated) => setInstitution(updated)}
+                  />
                 )}
                 {user && (
                   <StaffAdminPanel
@@ -723,6 +541,7 @@ function BukuTamuApp() {
                     role={role}
                     staffList={staffList}
                     surveys={surveys}
+                    onStaffChanged={refreshAdminWorkspace}
                   />
                 )}
               </div>
@@ -732,9 +551,10 @@ function BukuTamuApp() {
               <section id="buku-tamu" ref={formSectionRef} className="max-w-3xl no-print">
                 <CheckInForm
                   user={user}
-                  onSuccessVisit={(receipt) =>
-                    setSessionVisits((prev) => [receipt, ...prev])
-                  }
+                  onSuccessVisit={(receipt) => {
+                    setSessionVisits((prev) => [receipt, ...prev]);
+                    refreshAdminWorkspace();
+                  }}
                 />
               </section>
             )}
@@ -745,6 +565,10 @@ function BukuTamuApp() {
       <AdminLoginModal
         open={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
+        onAuthenticated={(authenticatedUser) => {
+          setUser(authenticatedUser);
+          setRole(authenticatedUser.role);
+        }}
       />
 
       <footer className="bg-white border-t border-[#DCE5DF] py-6 no-print">

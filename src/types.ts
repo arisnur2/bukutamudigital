@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export const KATEGORI_TAMU_LIST = [
   'Masyarakat / Umum',
   'Dinas / Instansi Pemerintah',
@@ -27,7 +25,6 @@ export type UnitTujuan = (typeof UNIT_TUJUAN_LIST)[number];
 
 export type VisitStatus = 'berkunjung' | 'selesai';
 
-// Synchronized verbatim with firebase-blueprint.json
 export const VALIDATION_LIMITS = {
   kodeKunjungan: { min: 5, max: 32, pattern: /^[A-Z0-9-]+$/ },
   namaLengkap: { min: 2, max: 100 },
@@ -43,6 +40,8 @@ export const VALIDATION_LIMITS = {
   staffNama: { min: 2, max: 100 },
   staffEmail: { min: 5, max: 120 },
   staffJabatan: { min: 2, max: 100 },
+  passwordMin: 8,
+  passwordMax: 128,
   instNama: { min: 2, max: 120 },
   instSubjudul: { min: 2, max: 120 },
   instAlamat: { min: 5, max: 250 },
@@ -51,6 +50,14 @@ export const VALIDATION_LIMITS = {
   instTelepon: { min: 0, max: 40 },
   instEmail: { min: 0, max: 120 },
 } as const;
+
+export interface AppUser {
+  id: string;
+  email: string;
+  nama: string;
+  jabatan: string;
+  role: 'admin' | 'staff';
+}
 
 export interface VisitRecord {
   id: string;
@@ -64,10 +71,10 @@ export interface VisitRecord {
   jumlahTamu: number;
   status: VisitStatus;
   catatanPetugas?: string;
-  createdByUid: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
-  checkedOutAt?: Timestamp | null;
+  createdById: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  checkedOutAt?: string | null;
   hasPrivateContact: boolean;
 }
 
@@ -75,9 +82,9 @@ export interface VisitPrivateContact {
   noTelepon: string;
   alamatLengkap: string;
   identitas?: string;
-  createdByUid: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdById: string;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface SurveyRecord {
@@ -85,8 +92,8 @@ export interface SurveyRecord {
   visitId: string;
   rating: number;
   komentar: string;
-  createdByUid: string;
-  createdAt: Timestamp | null;
+  createdById: string;
+  createdAt: string | null;
 }
 
 export interface StaffMember {
@@ -94,10 +101,11 @@ export interface StaffMember {
   nama: string;
   email: string;
   jabatan: string;
+  role: 'admin' | 'staff';
   aktif: boolean;
-  createdByUid: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdById: string;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface InstitutionProfile {
@@ -108,8 +116,8 @@ export interface InstitutionProfile {
   layananDarurat: string;
   telepon: string;
   email: string;
-  updatedByUid?: string;
-  updatedAt?: Timestamp | null;
+  updatedById?: string;
+  updatedAt?: string | null;
 }
 
 export const DEFAULT_INSTITUTION_PROFILE: InstitutionProfile = {
@@ -122,4 +130,4 @@ export const DEFAULT_INSTITUTION_PROFILE: InstitutionProfile = {
   email: 'kebonagung.tu@gmail.com',
 };
 
-export type UserRole = 'admin' | 'staff' | 'visitor' | 'guest';
+export type UserRole = 'admin' | 'staff' | 'guest';

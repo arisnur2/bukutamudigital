@@ -1,13 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import type { User } from 'firebase/auth';
-import {
-  deleteDoc,
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
 import {
   CheckCircle2,
   ChevronDown,
@@ -16,12 +7,19 @@ import {
   Download,
   Eye,
   Printer,
+  RefreshCw,
   Search,
   Star,
   Trash2,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  deleteVisit,
+  fetchVisitPrivateContact,
+  submitSurvey,
+  updateVisit,
+} from '../api';
+import {
+  type AppUser,
   type InstitutionProfile,
   KATEGORI_TAMU_LIST,
   UNIT_TUJUAN_LIST,
@@ -42,12 +40,13 @@ import {
 import type { SessionVisitReceipt } from './CheckInForm';
 
 interface VisitLogbookProps {
-  user: User | null;
+  user: AppUser | null;
   role: UserRole;
   visits: VisitRecord[];
   sessionVisits: SessionVisitReceipt[];
   institution: InstitutionProfile;
   loading: boolean;
+  onRefresh: () => void;
   onRequestScrollToForm: () => void;
   onRequestLogin: () => void;
 }
@@ -59,6 +58,7 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
   sessionVisits,
   institution,
   loading,
+  onRefresh,
   onRequestScrollToForm,
   onRequestLogin,
 }) => {
@@ -76,7 +76,6 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
   const [busyVisitId, setBusyVisitId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Satisfaction Survey Modal State
   const [surveyTarget, setSurveyTarget] = useState<VisitRecord | null>(null);
   const [surveyRating, setSurveyRating] = useState<number>(5);
   const [surveyComment, setSurveyComment] = useState<string>('');
@@ -111,15 +110,14 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     setExpandedId(visit.id);
     if (visit.hasPrivateContact && !(visit.id in privateContacts)) {
       setLoadingContactId(visit.id);
-      const path = `visits/${visit.id}/private/contact`;
       try {
-        const snap = await getDoc(doc(db, 'visits', visit.id, 'private', 'contact'));
+        const contact = await fetchVisitPrivateContact(visit.id);
         setPrivateContacts((prev) => ({
           ...prev,
-          [visit.id]: snap.exists() ? (snap.data() as VisitPrivateContact) : null,
+          [visit.id]: contact,
         }));
       } catch (err) {
-        handleFirestoreError(err, OperationType.GET, path);
+        setActionError(err instanceof Error ? err.message : 'Gagal memuat kontak privat.');
       } finally {
         setLoadingContactId(null);
       }
@@ -130,24 +128,19 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     if (!user) return;
     setActionError(null);
     setBusyVisitId(visit.id);
-    const path = `visits/${visit.id}`;
     try {
-      const updatePayload: Record<string, unknown> = {
-        status: 'selesai',
-        checkedOutAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
       const draftNote = (noteDrafts[visit.id] ?? '').trim().slice(0, VALIDATION_LIMITS.catatanPetugas.max);
-      if (isStaffOrAdmin && draftNote.length > 0) {
-        updatePayload.catatanPetugas = draftNote;
-      }
-      await updateDoc(doc(db, 'visits', visit.id), updatePayload);
+      await updateVisit(visit.id, {
+        status: 'selesai',
+        ...(isStaffOrAdmin && draftNote.length > 0 ? { catatanPetugas: draftNote } : {}),
+      });
+      onRefresh();
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      } catch {
-        setActionError('Gagal memperbarui status kunjungan. Pastikan Anda memiliki izin.');
-      }
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memperbarui status kunjungan. Pastikan Anda memiliki izin.'
+      );
     } finally {
       setBusyVisitId(null);
     }
@@ -157,21 +150,14 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     if (!user || !isStaffOrAdmin) return;
     setActionError(null);
     setBusyVisitId(visit.id);
-    const path = `visits/${visit.id}`;
     try {
       const draftNote = (noteDrafts[visit.id] ?? visit.catatanPetugas ?? '')
         .trim()
         .slice(0, VALIDATION_LIMITS.catatanPetugas.max);
-      await updateDoc(doc(db, 'visits', visit.id), {
-        catatanPetugas: draftNote,
-        updatedAt: serverTimestamp(),
-      });
+      await updateVisit(visit.id, { catatanPetugas: draftNote });
+      onRefresh();
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      } catch {
-        setActionError('Gagal menyimpan catatan petugas.');
-      }
+      setActionError(err instanceof Error ? err.message : 'Gagal menyimpan catatan petugas.');
     } finally {
       setBusyVisitId(null);
     }
@@ -182,17 +168,11 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     setActionError(null);
     setBusyVisitId(visit.id);
     try {
-      if (visit.hasPrivateContact) {
-        await deleteDoc(doc(db, 'visits', visit.id, 'private', 'contact'));
-      }
-      await deleteDoc(doc(db, 'visits', visit.id));
+      await deleteVisit(visit.id);
       if (expandedId === visit.id) setExpandedId(null);
+      onRefresh();
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.DELETE, `visits/${visit.id}`);
-      } catch {
-        setActionError('Gagal menghapus data kunjungan.');
-      }
+      setActionError(err instanceof Error ? err.message : 'Gagal menghapus data kunjungan.');
     } finally {
       setBusyVisitId(null);
     }
@@ -203,26 +183,23 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     if (!user || !surveyTarget) return;
     setSubmittingSurvey(true);
     setActionError(null);
-    const surveyId = `srv_${surveyTarget.id}`;
-    const path = `surveys/${surveyId}`;
     try {
-      await setDoc(doc(db, 'surveys', surveyId), {
+      await submitSurvey({
         visitId: surveyTarget.id,
         rating: surveyRating,
         komentar: surveyComment.trim().slice(0, VALIDATION_LIMITS.komentarSurvey.max),
-        createdByUid: user.uid,
-        createdAt: serverTimestamp(),
       });
       setSurveySuccessMsg(`Terima kasih atas penilaian untuk kunjungan ${surveyTarget.kodeKunjungan}.`);
       setSurveyTarget(null);
       setSurveyComment('');
       setSurveyRating(5);
+      onRefresh();
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      } catch {
-        setActionError('Gagal mengirim survei kepuasan. Pastikan survei untuk kunjungan ini belum dikirim.');
-      }
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim survei kepuasan. Pastikan survei untuk kunjungan ini belum dikirim.'
+      );
     } finally {
       setSubmittingSurvey(false);
     }
@@ -249,11 +226,22 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
             <p className="text-sm text-[#4A5B53] mt-1">
               {isStaffOrAdmin
                 ? 'Pantau tamu yang sedang berkunjung, lakukan verifikasi selesai, dan ekspor laporan resmi.'
-                : 'Daftar kunjungan yang Anda catatkan menggunakan akun terverifikasi.'}
+                : 'Daftar kunjungan yang tercatat.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {isStaffOrAdmin && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#14201B] bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg hover:bg-[#EEF3F0] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Segarkan</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => downloadVisitsCsv(filteredVisits)}
@@ -288,7 +276,6 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
             />
           </div>
 
-          {/* Interactive Segmented Status Filter */}
           <div
             role="group"
             aria-label="Filter status kunjungan"
@@ -412,7 +399,7 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
               Arsip Lengkap Buku Tamu Khusus Petugas Resepsionis
             </p>
             <p className="text-xs text-[#61736B] mt-1 max-w-lg mx-auto">
-              Tamu dapat langsung mengisi formulir buku tamu di atas tanpa login. Petugas atau Admin Puskesmas dapat masuk menggunakan akun Google untuk mengelola seluruh daftar kunjungan, melihat kontak privat, dan mengunduh CSV.
+              Tamu dapat langsung mengisi formulir buku tamu di atas tanpa login. Petugas atau Admin Puskesmas dapat masuk untuk mengelola daftar kunjungan, melihat kontak privat, dan mengunduh CSV.
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -435,10 +422,7 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
       ) : loading ? (
         <div className="p-6 space-y-3" aria-busy="true">
           {[1, 2, 3, 4].map((row) => (
-            <div
-              key={row}
-              className="h-11 rounded-lg bg-[#F1F5F2] animate-pulse"
-            />
+            <div key={row} className="h-11 rounded-lg bg-[#F1F5F2] animate-pulse" />
           ))}
         </div>
       ) : filteredVisits.length === 0 ? (
@@ -450,7 +434,7 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
           </p>
           <p className="text-xs text-[#61736B] mt-1">
             {visits.length === 0
-              ? 'Mulai catat tamu yang datang melalui formulir buku tamu di atas.'
+              ? 'Mulai catat tamu yang datang melalui formulir buku tamu.'
               : 'Ubah kata kunci pencarian atau setel ulang filter unit dan status.'}
           </p>
           {visits.length === 0 && (
@@ -545,21 +529,19 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
                               Selesai
                             </button>
                           )}
-                          {visit.createdByUid === user.uid && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSurveyTarget(visit);
-                                setSurveyRating(5);
-                                setSurveyComment('');
-                              }}
-                              title="Beri Penilaian Pelayanan"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#14201B] bg-[#F8FAF9] border border-[#CFDAD3] rounded-md hover:bg-[#EEF3F0] transition-colors whitespace-nowrap shrink-0"
-                            >
-                              <Star className="w-3.5 h-3.5 text-amber-600" />
-                              <span>Nilai</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSurveyTarget(visit);
+                              setSurveyRating(5);
+                              setSurveyComment('');
+                            }}
+                            title="Beri Penilaian Pelayanan"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#14201B] bg-[#F8FAF9] border border-[#CFDAD3] rounded-md hover:bg-[#EEF3F0] transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Star className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Nilai</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleToggleExpand(visit)}
@@ -587,10 +569,18 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
                                 Rincian Waktu & Keperluan
                               </h4>
                               <p className="text-xs text-[#61736B]">
-                                Masuk: <span className="font-mono text-[#14201B] tabular-nums">{formatTanggalWIB(visit.createdAt)}</span>
+                                Masuk:{' '}
+                                <span className="font-mono text-[#14201B] tabular-nums">
+                                  {formatTanggalWIB(visit.createdAt)}
+                                </span>
                               </p>
                               <p className="text-xs text-[#61736B] mt-1">
-                                Keluar: <span className="font-mono text-[#14201B] tabular-nums">{visit.checkedOutAt ? formatTanggalWIB(visit.checkedOutAt) : 'Masih berada di lokasi'}</span>
+                                Keluar:{' '}
+                                <span className="font-mono text-[#14201B] tabular-nums">
+                                  {visit.checkedOutAt
+                                    ? formatTanggalWIB(visit.checkedOutAt)
+                                    : 'Masih berada di lokasi'}
+                                </span>
                               </p>
                               <p className="text-xs text-[#31413A] mt-2 leading-relaxed">
                                 {visit.keperluan}
@@ -602,7 +592,7 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
                                 Kontak Privat Terisolasi
                               </h4>
                               {loadingContactId === visit.id ? (
-                                <p className="text-xs text-[#61736B]">Memuat kontak terenkripsi...</p>
+                                <p className="text-xs text-[#61736B]">Memuat kontak privat...</p>
                               ) : contact ? (
                                 <dl className="space-y-1 text-xs">
                                   <div>

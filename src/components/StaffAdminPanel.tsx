@@ -1,15 +1,12 @@
 import React, { useState } from 'react';
-import type { User } from 'firebase/auth';
+import { ShieldCheck, Star, Trash2, UserPlus } from 'lucide-react';
 import {
-  deleteDoc,
-  doc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { Copy, Check, Shield, Trash2, UserCheck } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+  createStaffAccount,
+  deleteStaffAccount,
+  updateStaffAccount,
+} from '../api';
 import {
+  type AppUser,
   type StaffMember,
   type SurveyRecord,
   type UserRole,
@@ -18,10 +15,11 @@ import {
 import { formatTanggalWIB } from '../utils/formatters';
 
 interface StaffAdminPanelProps {
-  user: User;
+  user: AppUser;
   role: UserRole;
   staffList: StaffMember[];
   surveys: SurveyRecord[];
+  onStaffChanged: () => void;
 }
 
 export const StaffAdminPanel: React.FC<StaffAdminPanelProps> = ({
@@ -29,283 +27,290 @@ export const StaffAdminPanel: React.FC<StaffAdminPanelProps> = ({
   role,
   staffList,
   surveys,
+  onStaffChanged,
 }) => {
-  const [copiedUid, setCopiedUid] = useState(false);
-
-  const [staffUidInput, setStaffUidInput] = useState('');
   const [staffNama, setStaffNama] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffJabatan, setStaffJabatan] = useState('Petugas Resepsionis');
-  const [savingStaff, setSavingStaff] = useState(false);
-  const [formMsg, setFormMsg] = useState<string | null>(null);
+  const [staffPassword, setStaffPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleCopyUid = async () => {
-    try {
-      await navigator.clipboard.writeText(user.uid);
-      setCopiedUid(true);
-      setTimeout(() => setCopiedUid(false), 2000);
-    } catch {
-      // Clipboard fallback ignored
-    }
-  };
+  if (role !== 'admin' && role !== 'staff') return null;
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (role !== 'admin') return;
-    setFormMsg(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
-    const uid = staffUidInput.trim();
     const nama = staffNama.trim().slice(0, VALIDATION_LIMITS.staffNama.max);
-    const email = staffEmail.trim().slice(0, VALIDATION_LIMITS.staffEmail.max);
+    const email = staffEmail.trim().toLowerCase().slice(0, VALIDATION_LIMITS.staffEmail.max);
     const jabatan = staffJabatan.trim().slice(0, VALIDATION_LIMITS.staffJabatan.max);
 
-    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(uid)) {
-      setFormMsg('UID petugas harus berupa huruf/angka tanpa spasi (4–128 karakter).');
+    if (nama.length < VALIDATION_LIMITS.staffNama.min || !email.includes('@')) {
+      setErrorMsg('Lengkapi nama petugas dan email yang valid.');
       return;
     }
-    if (nama.length < VALIDATION_LIMITS.staffNama.min || email.length < VALIDATION_LIMITS.staffEmail.min) {
-      setFormMsg('Nama dan email petugas wajib diisi lengkap.');
+    if (staffPassword.length < VALIDATION_LIMITS.passwordMin) {
+      setErrorMsg(`Password awal petugas minimal ${VALIDATION_LIMITS.passwordMin} karakter.`);
       return;
     }
 
-    setSavingStaff(true);
-    const path = `staff/${uid}`;
+    setSaving(true);
     try {
-      await setDoc(doc(db, 'staff', uid), {
+      await createStaffAccount({
         nama,
         email,
         jabatan: jabatan || 'Petugas Resepsionis',
-        aktif: true,
-        createdByUid: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        password: staffPassword,
       });
-      setStaffUidInput('');
       setStaffNama('');
       setStaffEmail('');
-      setStaffJabatan('Petugas Resepsionis');
-      setFormMsg('Petugas berhasil ditambahkan.');
+      setStaffPassword('');
+      setSuccessMsg(`Akun petugas ${nama} (${email}) berhasil ditambahkan ke D1.`);
+      onStaffChanged();
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      } catch {
-        setFormMsg('Gagal menambahkan petugas.');
-      }
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal menyimpan data petugas ke server.'
+      );
     } finally {
-      setSavingStaff(false);
+      setSaving(false);
     }
   };
 
   const handleToggleStaff = async (member: StaffMember) => {
     if (role !== 'admin') return;
-    const path = `staff/${member.id}`;
+    setErrorMsg(null);
     try {
-      await updateDoc(doc(db, 'staff', member.id), {
-        aktif: !member.aktif,
-        updatedAt: serverTimestamp(),
-      });
+      await updateStaffAccount(member.id, { aktif: !member.aktif });
+      onStaffChanged();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengubah status petugas.');
     }
   };
 
-  const handleRemoveStaff = async (member: StaffMember) => {
+  const handleDeleteStaff = async (member: StaffMember) => {
     if (role !== 'admin') return;
-    const path = `staff/${member.id}`;
+    setErrorMsg(null);
     try {
-      await deleteDoc(doc(db, 'staff', member.id));
+      await deleteStaffAccount(member.id);
+      onStaffChanged();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus petugas.');
     }
   };
 
   return (
-    <section className="space-y-8 no-print">
-      {/* User Identity & Access Bar */}
-      <div className="bg-white border border-[#DCE5DF] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[#EAF4EF] text-[#0D5C43] flex items-center justify-center shrink-0">
-            <Shield className="w-4 h-4" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-[#14201B]">
-              {user.displayName || user.email}
-            </p>
-            <p className="text-xs text-[#61736B] mt-0.5">
-              Peran:{' '}
-              <span className="font-medium text-[#0D5C43]">
-                {role === 'admin'
-                  ? 'Administrator Puskesmas'
-                  : role === 'staff'
-                    ? 'Petugas Resepsionis'
-                    : 'Tamu Terverifikasi'}
-              </span>{' '}
-              <span aria-hidden="true">·</span> UID:{' '}
-              <span className="font-mono text-[#14201B]">{user.uid}</span>
-            </p>
+    <section id="kelola-petugas" className="scroll-mt-24 space-y-8">
+      <div className="bg-white border border-[#DCE5DF] rounded-xl p-6 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#EBF0EC]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#EAF4EF] text-[#0D5C43] flex items-center justify-center">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-lg font-semibold text-[#14201B]">
+                Panel Petugas & Administrator
+              </h3>
+              <p className="text-xs text-[#61736B]">
+                Masuk sebagai <span className="font-medium text-[#14201B]">{user.email}</span> · Peran:{' '}
+                <span className="font-semibold text-[#0D5C43] uppercase">{role}</span>
+              </p>
+            </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCopyUid}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#14201B] bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg hover:bg-[#EEF3F0] transition-colors whitespace-nowrap shrink-0"
-        >
-          {copiedUid ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-[#0D5C43]" />
-              <span>UID Disalin</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" />
-              <span>Salin UID Akun</span>
-            </>
-          )}
-        </button>
-      </div>
+        {errorMsg && (
+          <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+            {errorMsg}
+          </div>
+        )}
+        {successMsg && (
+          <div className="mt-4 p-3 rounded-lg bg-[#EAF4EF] border border-[#BBD8C9] text-xs text-[#0D5C43]">
+            {successMsg}
+          </div>
+        )}
 
-      {/* Admin Only: Staff Management & Survey Responses */}
-      {role === 'admin' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-7 bg-white border border-[#DCE5DF] rounded-xl p-6 sm:p-8">
-            <div className="pb-4 border-b border-[#EBF0EC]">
-              <h3 className="text-lg font-semibold text-[#14201B]">
-                Kelola Petugas Resepsionis & Tata Usaha
-              </h3>
-              <p className="text-xs text-[#61736B] mt-1">
-                Berikan akses pemantauan seluruh buku tamu kepada petugas dengan memasukkan UID akun Google mereka.
+        {role === 'admin' && (
+          <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <form onSubmit={handleAddStaff} className="lg:col-span-5 space-y-4">
+              <h4 className="text-sm font-semibold text-[#14201B]">
+                Tambah Akun Petugas Resepsionis
+              </h4>
+              <p className="text-xs text-[#61736B]">
+                Petugas aktif dapat melihat seluruh daftar buku tamu, kontak privat, dan melakukan check-out kunjungan.
               </p>
-            </div>
 
-            {formMsg && (
-              <div className="mt-4 p-3 rounded-lg bg-[#EAF4EF] border border-[#BBD8C9] text-xs text-[#0D5C43]">
-                {formMsg}
+              <div>
+                <label className="block text-xs font-medium text-[#14201B] mb-1">
+                  Nama Petugas <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={VALIDATION_LIMITS.staffNama.max}
+                  value={staffNama}
+                  onChange={(e) => setStaffNama(e.target.value)}
+                  placeholder="Contoh: Siti Aminah, A.Md.Keb"
+                  className="w-full px-3 py-2 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
+                />
               </div>
-            )}
 
-            <form onSubmit={handleAddStaff} className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
-              <input
-                type="text"
-                required
-                value={staffUidInput}
-                onChange={(e) => setStaffUidInput(e.target.value)}
-                placeholder="UID Akun Google Petugas"
-                className="px-3 py-2 text-xs font-mono bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
-              />
-              <input
-                type="text"
-                required
-                value={staffNama}
-                onChange={(e) => setStaffNama(e.target.value)}
-                placeholder="Nama Petugas"
-                className="px-3 py-2 text-xs bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
-              />
-              <input
-                type="email"
-                required
-                value={staffEmail}
-                onChange={(e) => setStaffEmail(e.target.value)}
-                placeholder="Email Google Petugas"
-                className="px-3 py-2 text-xs bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
-              />
-              <input
-                type="text"
-                required
-                value={staffJabatan}
-                onChange={(e) => setStaffJabatan(e.target.value)}
-                placeholder="Jabatan (misal: Staf Tata Usaha)"
-                className="px-3 py-2 text-xs bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg text-[#14201B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
-              />
-              <div className="sm:col-span-2 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingStaff}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] disabled:opacity-50 transition-colors"
-                >
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>{savingStaff ? 'Menambahkan...' : 'Daftarkan Petugas'}</span>
-                </button>
+              <div>
+                <label className="block text-xs font-medium text-[#14201B] mb-1">
+                  Email / User ID Petugas <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  maxLength={VALIDATION_LIMITS.staffEmail.max}
+                  value={staffEmail}
+                  onChange={(e) => setStaffEmail(e.target.value)}
+                  placeholder="petugas@puskesmas-kebonagung.id"
+                  className="w-full px-3 py-2 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
+                />
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#14201B] mb-1">
+                  Jabatan / Unit <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={VALIDATION_LIMITS.staffJabatan.max}
+                  value={staffJabatan}
+                  onChange={(e) => setStaffJabatan(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#14201B] mb-1">
+                  Password Awal (Min. 8 karakter) <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={VALIDATION_LIMITS.passwordMin}
+                  maxLength={VALIDATION_LIMITS.passwordMax}
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                  className="w-full px-3 py-2 text-sm bg-[#F8FAF9] border border-[#CFDAD3] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C43]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0D5C43] rounded-lg hover:bg-[#094331] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{saving ? 'Menyimpan...' : 'Daftarkan Petugas'}</span>
+              </button>
             </form>
 
-            <div className="mt-6 pt-5 border-t border-[#EBF0EC]">
+            <div className="lg:col-span-7">
+              <h4 className="text-sm font-semibold text-[#14201B] mb-3">
+                Daftar Petugas Terdaftar ({staffList.length})
+              </h4>
+
               {staffList.length === 0 ? (
-                <p className="text-xs text-[#61736B]">
-                  Belum ada petugas tambahan yang terdaftar.
-                </p>
+                <div className="p-6 border border-dashed border-[#CFDAD3] rounded-lg text-center text-xs text-[#61736B]">
+                  Belum ada petugas tambahan. Tambahkan petugas resepsionis melalui formulir di samping.
+                </div>
               ) : (
-                <ul className="divide-y divide-[#EBF0EC]">
-                  {staffList.map((member) => (
-                    <li
-                      key={member.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-medium text-[#14201B]">{member.nama}</p>
-                        <p className="text-[#61736B]">
-                          {member.jabatan} <span aria-hidden="true">·</span> {member.email}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStaff(member)}
-                          className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
-                            member.aktif
-                              ? 'border-[#BBD8C9] bg-[#EAF4EF] text-[#0D5C43]'
-                              : 'border-[#CFDAD3] bg-[#F8FAF9] text-[#61736B]'
-                          }`}
-                        >
-                          {member.aktif ? 'Aktif' : 'Nonaktif'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStaff(member)}
-                          aria-label={`Hapus ${member.nama}`}
-                          className="p-1.5 text-red-700 hover:bg-red-50 rounded-md transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className="overflow-x-auto border border-[#EBF0EC] rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#F8FAF9] border-b border-[#EBF0EC] text-[#4A5B53]">
+                        <th className="py-2.5 px-3">Petugas</th>
+                        <th className="py-2.5 px-3">Jabatan</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EBF0EC]">
+                      {staffList.map((member) => (
+                        <tr key={member.id}>
+                          <td className="py-2.5 px-3">
+                            <div className="font-medium text-[#14201B]">{member.nama}</div>
+                            <div className="text-[11px] text-[#61736B] font-mono">
+                              {member.email}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-[#4A5B53]">{member.jabatan}</td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`font-medium ${
+                                member.aktif ? 'text-[#0D5C43]' : 'text-[#61736B]'
+                              }`}
+                            >
+                              {member.aktif ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStaff(member)}
+                              className="text-xs font-medium text-[#0D5C43] hover:underline"
+                            >
+                              {member.aktif ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStaff(member)}
+                              className="inline-flex items-center text-red-700 hover:text-red-900"
+                              aria-label={`Hapus ${member.nama}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           </div>
+        )}
 
-          {/* Survey Feedback List */}
-          <div className="lg:col-span-5 bg-white border border-[#DCE5DF] rounded-xl p-6 sm:p-8">
-            <h3 className="text-lg font-semibold text-[#14201B] pb-4 border-b border-[#EBF0EC]">
-              Masukan & Survei Tamu Terbaru
-            </h3>
-            {surveys.length === 0 ? (
-              <p className="text-xs text-[#61736B] mt-5">
-                Belum ada ulasan kepuasan tamu yang tercatat.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[#EBF0EC] mt-2">
-                {surveys.slice(0, 6).map((s) => (
-                  <li key={s.id} className="py-3.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-[#0D5C43] tabular-nums">
-                        Skor {s.rating}/5
-                      </span>
-                      <span className="text-[#61736B] font-mono tabular-nums">
-                        {formatTanggalWIB(s.createdAt)}
-                      </span>
+        {/* Recent Surveys Table */}
+        <div className="mt-8 pt-6 border-t border-[#EBF0EC]">
+          <h4 className="text-sm font-semibold text-[#14201B] mb-3">
+            Ulasan Kepuasan Pelayanan Terbaru ({surveys.length})
+          </h4>
+          {surveys.length === 0 ? (
+            <p className="text-xs text-[#61736B]">Belum ada ulasan kepuasan yang dikirimkan tamu.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {surveys.slice(0, 6).map((srv) => (
+                <div
+                  key={srv.id}
+                  className="p-3.5 bg-[#F8FAF9] border border-[#EBF0EC] rounded-lg text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="inline-flex items-center gap-1 text-amber-600 font-semibold font-mono tabular-nums">
+                      <Star className="w-3.5 h-3.5 fill-current" />
+                      <span>{srv.rating}/5</span>
                     </div>
-                    <p className="text-[#31413A] mt-1 leading-relaxed">
-                      {s.komentar || 'Tamu memberikan penilaian tanpa catatan tambahan.'}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                    <span className="text-[11px] text-[#61736B] font-mono tabular-nums">
+                      {formatTanggalWIB(srv.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[#31413A]">
+                    {srv.komentar || 'Tidak ada catatan tambahan.'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 };
