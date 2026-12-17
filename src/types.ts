@@ -121,7 +121,7 @@ export interface InstitutionProfile {
 }
 
 export const DEFAULT_INSTITUTION_PROFILE: InstitutionProfile = {
-  namaInstansi: 'UPTD Puskesmas Kebonagung',
+  namaInstansi: 'UPT Puskesmas Kebonagung',
   subjudul: 'Dinas Kesehatan Kabupaten Pacitan',
   alamat: 'Jl. Raya Kebonagung, Kec. Kebonagung, Kab. Pacitan, Jawa Timur 63561',
   jamLayanan: 'Senin–Kamis 07.30–14.00 · Jumat 07.30–11.30 · Sabtu 07.30–13.00 WIB',

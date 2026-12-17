@@ -183,7 +183,7 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
     if (!row) {
       return jsonResponse({
         institution: {
-          namaInstansi: 'UPTD Puskesmas Kebonagung',
+          namaInstansi: 'UPT Puskesmas Kebonagung',
           subjudul: 'Dinas Kesehatan Kabupaten Pacitan',
           alamat: 'Jl. Raya Kebonagung, Kec. Kebonagung, Kab. Pacitan, Jawa Timur 63561',
           jamLayanan: 'Senin–Kamis 07.30–14.00 · Jumat 07.30–11.30 · Sabtu 07.30–13.00 WIB',

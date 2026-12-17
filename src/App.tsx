@@ -35,35 +35,14 @@ import { formatHariIniID, isSameDay } from './utils/formatters';
 
 type AdminTab = 'logbook' | 'rekap' | 'kelembagaan' | 'form';
 
-function PuskesmasEmblem() {
+function PuskesmasEmblem({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  const sizeClass = size === 'sm' ? 'w-8 h-8' : 'w-11 h-11';
   return (
-    <svg
-      width="44"
-      height="44"
-      viewBox="0 0 44 44"
-      fill="none"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect width="44" height="44" rx="12" fill="#0D5C43" />
-      <rect
-        x="4"
-        y="4"
-        width="36"
-        height="36"
-        rx="9"
-        stroke="#C59B27"
-        strokeOpacity="0.45"
-        strokeWidth="1"
-      />
-      <path
-        d="M22 12V32M12 22H32"
-        stroke="#FFFFFF"
-        strokeWidth="3.2"
-        strokeLinecap="round"
-      />
-      <circle cx="22" cy="22" r="3" fill="#C59B27" />
-    </svg>
+    <img
+      src="/assets/aistudio/Logo_Pacigtan_26f6ba19.jpg"
+      alt="Logo Kabupaten Pacitan"
+      className={`${sizeClass} object-contain shrink-0 bg-white rounded-lg p-0.5 border border-[#DCE5DF]`}
+    />
   );
 }
 
@@ -84,43 +63,56 @@ function BukuTamuApp() {
 
   const formSectionRef = useRef<HTMLElement | null>(null);
 
-  // 0. Public Institutional Profile Load
+  // 0. Public Institutional Profile Auto-Sync (initial + 60s + tab focus)
   useEffect(() => {
     let active = true;
-    fetchInstitution()
-      .then((profile) => {
-        if (active && profile) {
-          setInstitution(profile);
-        }
-      })
-      .catch(() => {
-        // Retain clean default profile if API unreachable temporarily
-      });
+    const loadInstitution = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetchInstitution()
+        .then((profile) => {
+          if (active && profile) {
+            setInstitution(profile);
+            document.title = `Buku Tamu ${profile.namaInstansi} — Kab. Pacitan`;
+          }
+        })
+        .catch(() => {
+          // Retain clean default profile if API unreachable temporarily
+        });
+    };
+
+    loadInstitution();
+    const instInterval = window.setInterval(loadInstitution, 60_000);
+    document.addEventListener('visibilitychange', loadInstitution);
     return () => {
       active = false;
+      window.clearInterval(instInterval);
+      document.removeEventListener('visibilitychange', loadInstitution);
     };
   }, []);
 
-  const refreshAdminWorkspace = useCallback(async () => {
-    if (!user) return;
-    setVisitsLoading(true);
-    try {
-      const [visitRows, surveyRows] = await Promise.all([
-        fetchVisits(150),
-        fetchSurveys(),
-      ]);
-      setVisits(visitRows);
-      setSurveys(surveyRows);
-      if (user.role === 'admin') {
-        const staffRows = await fetchStaffList();
-        setStaffList(staffRows);
+  const refreshAdminWorkspace = useCallback(
+    async (silent = false) => {
+      if (!user) return;
+      if (!silent) setVisitsLoading(true);
+      try {
+        const [visitRows, surveyRows] = await Promise.all([
+          fetchVisits(150),
+          fetchSurveys(),
+        ]);
+        setVisits(visitRows);
+        setSurveys(surveyRows);
+        if (user.role === 'admin') {
+          const staffRows = await fetchStaffList();
+          setStaffList(staffRows);
+        }
+      } catch {
+        // Errors handled gracefully by UI state
+      } finally {
+        if (!silent) setVisitsLoading(false);
       }
-    } catch {
-      // Errors handled gracefully by UI state
-    } finally {
-      setVisitsLoading(false);
-    }
-  }, [user]);
+    },
+    [user]
+  );
 
   useEffect(() => {
     if (!user) {
@@ -133,14 +125,23 @@ function BukuTamuApp() {
     }
 
     setRole(user.role);
-    refreshAdminWorkspace();
+    refreshAdminWorkspace(false);
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAdminWorkspace(true);
+      }
+    };
     const intervalId = window.setInterval(() => {
-      refreshAdminWorkspace();
-    }, 30_000);
+      if (document.visibilityState === 'visible') {
+        refreshAdminWorkspace(true);
+      }
+    }, 15_000);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [user, refreshAdminWorkspace]);
 
@@ -188,9 +189,10 @@ function BukuTamuApp() {
         <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#buku-tamu"
-            className="font-editorial text-lg font-bold tracking-tight text-[#14201B] whitespace-nowrap shrink-0 truncate max-w-[260px]"
+            className="inline-flex items-center gap-2.5 font-editorial text-lg font-bold tracking-tight text-[#14201B] whitespace-nowrap shrink-0 max-w-[300px]"
           >
-            {institution.namaInstansi}
+            <PuskesmasEmblem size="sm" />
+            <span className="truncate">{institution.namaInstansi}</span>
           </a>
 
           <nav
@@ -510,7 +512,9 @@ function BukuTamuApp() {
                   sessionVisits={sessionVisits}
                   institution={institution}
                   loading={visitsLoading}
-                  onRefresh={refreshAdminWorkspace}
+                  onRefresh={() => {
+                    void refreshAdminWorkspace(false);
+                  }}
                   onRequestScrollToForm={() => setAdminTab('form')}
                   onRequestLogin={() => setLoginModalOpen(true)}
                 />
@@ -541,7 +545,9 @@ function BukuTamuApp() {
                     role={role}
                     staffList={staffList}
                     surveys={surveys}
-                    onStaffChanged={refreshAdminWorkspace}
+                    onStaffChanged={() => {
+                      void refreshAdminWorkspace(false);
+                    }}
                   />
                 )}
               </div>
@@ -553,7 +559,7 @@ function BukuTamuApp() {
                   user={user}
                   onSuccessVisit={(receipt) => {
                     setSessionVisits((prev) => [receipt, ...prev]);
-                    refreshAdminWorkspace();
+                    void refreshAdminWorkspace(true);
                   }}
                 />
               </section>

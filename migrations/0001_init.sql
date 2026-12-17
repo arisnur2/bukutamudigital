@@ -92,7 +92,7 @@ INSERT OR IGNORE INTO institution_settings (
   updated_at
 ) VALUES (
   'institution',
-  'UPTD Puskesmas Kebonagung',
+  'UPT Puskesmas Kebonagung',
   'Dinas Kesehatan Kabupaten Pacitan',
   'Jl. Raya Kebonagung, Kec. Kebonagung, Kab. Pacitan, Jawa Timur 63561',
   'Senin–Kamis 07.30–14.00 · Jumat 07.30–11.30 · Sabtu 07.30–13.00 WIB',

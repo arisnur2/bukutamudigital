@@ -209,11 +209,20 @@ export const VisitLogbook: React.FC<VisitLogbookProps> = ({
     <div className="bg-white border border-[#DCE5DF] rounded-xl overflow-hidden">
       {/* Official Print-Only Header */}
       <div className="hidden print-only p-6 border-b-2 border-black mb-4">
-        <p className="text-xs uppercase tracking-widest">{institution.subjudul}</p>
-        <h2 className="text-xl font-bold mt-1">{institution.namaInstansi}</h2>
-        <p className="text-xs mt-0.5">
-          {institution.alamat} · Rekap Buku Tamu ({formatHariIniID()})
-        </p>
+        <div className="flex items-center gap-4">
+          <img
+            src="/assets/aistudio/Logo_Pacigtan_26f6ba19.jpg"
+            alt="Logo Kabupaten Pacitan"
+            className="w-14 h-14 object-contain shrink-0"
+          />
+          <div>
+            <p className="text-xs uppercase tracking-widest">{institution.subjudul}</p>
+            <h2 className="text-xl font-bold mt-1">{institution.namaInstansi}</h2>
+            <p className="text-xs mt-0.5">
+              {institution.alamat} · Rekap Buku Tamu ({formatHariIniID()})
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* Toolbar Header */}

@@ -1,5 +1,5 @@
 #:schema node_modules/wrangler/config-schema.json
-name = "buku-tamu-puskesmas-kebonagung"
+name = "bukutamudigital"
 main = "worker/index.ts"
 compatibility_date = "2026-01-01"
 

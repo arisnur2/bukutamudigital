@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import {
@@ -104,13 +106,9 @@ function sendJson(res: ServerResponse, status: number, data: unknown) {
 }
 
 export function cloudflareDevApiPlugin(): Plugin {
-  const devSecret = crypto.randomBytes(32).toString('hex');
-  const users: DevUser[] = [];
-  const visits: DevVisit[] = [];
-  const contacts = new Map<string, DevPrivateContact>();
-  const surveys: DevSurvey[] = [];
-  let institution = {
-    namaInstansi: 'UPTD Puskesmas Kebonagung',
+  const storeFile = path.resolve(process.cwd(), '.wrangler', 'dev-store.json');
+  const defaultInstitution = {
+    namaInstansi: 'UPT Puskesmas Kebonagung',
     subjudul: 'Dinas Kesehatan Kabupaten Pacitan',
     alamat: 'Jl. Raya Kebonagung, Kec. Kebonagung, Kab. Pacitan, Jawa Timur 63561',
     jamLayanan: 'Senin–Kamis 07.30–14.00 · Jumat 07.30–11.30 · Sabtu 07.30–13.00 WIB',
@@ -120,6 +118,51 @@ export function cloudflareDevApiPlugin(): Plugin {
     updatedById: 'system',
     updatedAt: null as string | null,
   };
+
+  let devSecret = crypto.randomBytes(32).toString('hex');
+  let users: DevUser[] = [];
+  let visits: DevVisit[] = [];
+  let contactsObj: Record<string, DevPrivateContact> = {};
+  let surveys: DevSurvey[] = [];
+  let institution = { ...defaultInstitution };
+
+  try {
+    if (fs.existsSync(storeFile)) {
+      const saved = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+      if (typeof saved.devSecret === 'string' && saved.devSecret.length >= 32) devSecret = saved.devSecret;
+      if (Array.isArray(saved.users)) users = saved.users;
+      if (Array.isArray(saved.visits)) visits = saved.visits;
+      if (saved.contacts && typeof saved.contacts === 'object') contactsObj = saved.contacts;
+      if (Array.isArray(saved.surveys)) surveys = saved.surveys;
+      if (saved.institution && typeof saved.institution === 'object') {
+        institution = { ...defaultInstitution, ...saved.institution };
+      }
+    }
+  } catch {
+    // Fallback to clean store on malformed file
+  }
+
+  const contacts = new Map<string, DevPrivateContact>(Object.entries(contactsObj));
+
+  function persistStore() {
+    try {
+      fs.mkdirSync(path.dirname(storeFile), { recursive: true });
+      fs.writeFileSync(
+        storeFile,
+        JSON.stringify({
+          devSecret,
+          users,
+          visits,
+          contacts: Object.fromEntries(contacts.entries()),
+          surveys,
+          institution,
+        }),
+        'utf8'
+      );
+    } catch {
+      // Ignore write errors in read-only environments
+    }
+  }
 
   function signToken(user: DevUser): string {
     const payload = Buffer.from(
@@ -182,6 +225,7 @@ export function cloudflareDevApiPlugin(): Plugin {
             updatedById: actor.id,
             updatedAt: new Date().toISOString(),
           };
+          persistStore();
           return sendJson(res, 200, { institution });
         }
 
@@ -223,6 +267,7 @@ export function cloudflareDevApiPlugin(): Plugin {
             updatedAt: nowIso,
           };
           users.push(user);
+          persistStore();
           return sendJson(res, 201, {
             token: signToken(user),
             user: { id: user.id, email: user.email, nama: user.nama, jabatan: user.jabatan, role: user.role },
@@ -255,6 +300,7 @@ export function cloudflareDevApiPlugin(): Plugin {
               updatedAt: nowIso,
             };
             users.push(user);
+            persistStore();
           }
           if (!user || !user.aktif || !verifyPw(password, user.passwordHash)) {
             return sendJson(res, 401, { error: 'Email atau password tidak sesuai.' });
@@ -313,6 +359,7 @@ export function cloudflareDevApiPlugin(): Plugin {
               updatedAt: nowIso,
             });
           }
+          persistStore();
           return sendJson(res, 201, { visit });
         }
 
@@ -345,6 +392,7 @@ export function cloudflareDevApiPlugin(): Plugin {
             target.catatanPetugas = cleanString(body.catatanPetugas, VALIDATION_LIMITS.catatanPetugas.max);
           }
           target.updatedAt = new Date().toISOString();
+          persistStore();
           return sendJson(res, 200, { visit: target });
         }
 
@@ -356,6 +404,7 @@ export function cloudflareDevApiPlugin(): Plugin {
           if (idx === -1) return sendJson(res, 404, { error: 'Tidak ditemukan.' });
           visits.splice(idx, 1);
           contacts.delete(visitMatch[1]);
+          persistStore();
           return sendJson(res, 200, { deleted: true });
         }
 
@@ -378,6 +427,7 @@ export function cloudflareDevApiPlugin(): Plugin {
             createdAt: new Date().toISOString(),
           };
           surveys.unshift(srv);
+          persistStore();
           return sendJson(res, 201, { survey: srv });
         }
 
@@ -432,6 +482,7 @@ export function cloudflareDevApiPlugin(): Plugin {
             updatedAt: nowIso,
           };
           users.unshift(created);
+          persistStore();
           const { passwordHash: _pw, ...safe } = created;
           return sendJson(res, 201, { staff: safe });
         }
@@ -446,6 +497,7 @@ export function cloudflareDevApiPlugin(): Plugin {
           const body = await readBody(req);
           if (body && typeof body.aktif === 'boolean') stf.aktif = body.aktif;
           stf.updatedAt = new Date().toISOString();
+          persistStore();
           const { passwordHash: _pw, ...safe } = stf;
           return sendJson(res, 200, { staff: safe });
         }
@@ -457,6 +509,7 @@ export function cloudflareDevApiPlugin(): Plugin {
           const idx = users.findIndex((u) => u.id === staffMatch[1] && u.role === 'staff');
           if (idx === -1) return sendJson(res, 404, { error: 'Petugas tidak ditemukan.' });
           users.splice(idx, 1);
+          persistStore();
           return sendJson(res, 200, { deleted: true });
         }
 

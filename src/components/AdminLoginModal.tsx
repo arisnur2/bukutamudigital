@@ -96,7 +96,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <p className="text-xs text-[#61736B] mt-1">
               {isClaimMode
                 ? 'Database D1 belum memiliki akun admin aktif. Tetapkan kata sandi awal untuk akun admin terdaftar.'
-                : 'Khusus pengelola Buku Tamu UPTD Puskesmas Kebonagung Pacitan.'}
+                : 'Khusus pengelola Buku Tamu UPT Puskesmas Kebonagung Pacitan.'}
             </p>
           </div>
           <button
