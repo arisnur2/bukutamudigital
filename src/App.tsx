@@ -20,6 +20,7 @@ import { AnalyticsAndDirectory } from './components/AnalyticsAndDirectory';
 import { CheckInForm, type SessionVisitReceipt } from './components/CheckInForm';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InstitutionEditor } from './components/InstitutionEditor';
+import { QrCodeCard } from './components/QrCodeCard';
 import { StaffAdminPanel } from './components/StaffAdminPanel';
 import { VisitLogbook } from './components/VisitLogbook';
 import {
@@ -252,6 +253,12 @@ function BukuTamuApp() {
                 >
                   Jam Layanan
                 </a>
+                <a
+                  href="#kode-qr"
+                  className="hover:text-[#14201B] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Kode QR
+                </a>
               </>
             )}
           </nav>
@@ -327,6 +334,9 @@ function BukuTamuApp() {
                     </li>
                   </ol>
                 </div>
+
+                {/* Live QR Code Card directly on the front page */}
+                <QrCodeCard institution={institution} />
 
                 {/* Live Institutional Info Card */}
                 <section
